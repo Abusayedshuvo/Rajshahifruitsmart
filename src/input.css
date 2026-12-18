@@ -1,0 +1,82 @@
+@import "tailwindcss";
+
+@theme {
+  /* Brand green from logo (#207030) */
+  --color-brand-50: #eff8f0;
+  --color-brand-100: #d9eedb;
+  --color-brand-200: #b5dcb9;
+  --color-brand-300: #86c28e;
+  --color-brand-400: #53a360;
+  --color-brand-500: #2f8740;
+  --color-brand-600: #207030;
+  --color-brand-700: #1b5c2a;
+  --color-brand-800: #174a23;
+  --color-brand-900: #123c1e;
+  --color-brand-950: #092113;
+
+  /* Brand gold from logo (#F0C010) */
+  --color-gold-50: #fef9e7;
+  --color-gold-100: #fdf0c2;
+  --color-gold-200: #fbe08a;
+  --color-gold-300: #f8cf52;
+  --color-gold-400: #f5c52e;
+  --color-gold-500: #f0c010;
+  --color-gold-600: #d6a30c;
+  --color-gold-700: #a97d08;
+
+  /* Accent red from logo (#E01020) */
+  --color-accent-500: #e01020;
+  --color-accent-600: #bf0e1b;
+  --color-accent-700: #9c0b16;
+
+  /* Neutral backgrounds */
+  --color-cream: #fffdf4;
+  --color-cream-dark: #f6f0dc;
+
+  /* Fonts */
+  --font-sans: "Hind Siliguri", "Noto Sans Bengali", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Noto Serif Bengali", "Hind Siliguri", serif;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  font-family: var(--font-sans);
+}
+
+/* Scroll reveal */
+.reveal {
+  opacity: 0;
+  transform: translateY(24px);
+  transition: opacity 0.7s ease, transform 0.7s ease;
+}
+
+.reveal.revealed {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Header shadow on scroll */
+.header-scrolled {
+  box-shadow: 0 6px 24px rgba(9, 33, 17, 0.12);
+}
+
+/* Floating fruit animation */
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-12px); }
+}
+
+.float {
+  animation: float 5s ease-in-out infinite;
+}
+
+.float-slow {
+  animation: float 7s ease-in-out infinite;
+}
+
+.float-slower {
+  animation: float 9s ease-in-out infinite;
+}
