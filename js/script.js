@@ -74,26 +74,6 @@ if ("IntersectionObserver" in window) {
   revealElements.forEach((el) => el.classList.add("revealed"));
 }
 
-// ---------- Copy coupon code ----------
-const copyBtn = document.getElementById("copy-coupon");
-const couponCode = document.getElementById("coupon-code");
-if (copyBtn && couponCode) {
-  copyBtn.addEventListener("click", () => {
-    const code = couponCode.textContent.trim();
-    const done = () => {
-      copyBtn.textContent = "কপি হয়েছে ✓";
-      setTimeout(() => {
-        copyBtn.textContent = "কপি করুন";
-      }, 2000);
-    };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(code).then(done).catch(done);
-    } else {
-      done();
-    }
-  });
-}
-
 // ---------- Gallery lightbox ----------
 const lightbox = document.getElementById("lightbox");
 const lightboxImg = document.getElementById("lightbox-img");
@@ -139,4 +119,77 @@ if (backToTop) {
 const yearEl = document.getElementById("year");
 if (yearEl) {
   yearEl.textContent = new Date().getFullYear();
+}
+
+// ---------- Order form ----------
+const orderForm = document.getElementById("order-form");
+if (orderForm) {
+  const qtyInputs = [...orderForm.querySelectorAll("input[data-price]")];
+  const submitBtn = orderForm.querySelector('[type="submit"]');
+  const statusBox = document.getElementById("order-status");
+  const taka = (n) => "৳ " + Math.round(n).toLocaleString("en-US");
+
+  // Same rules as order.php, which recalculates the real total.
+  const updateTotals = () => {
+    const subtotal = qtyInputs.reduce(
+      (sum, input) => sum + Math.max(0, Number(input.value) || 0) * Number(input.dataset.price),
+      0
+    );
+    document.getElementById("order-subtotal").textContent = taka(subtotal);
+    document.getElementById("order-total").textContent = taka(subtotal);
+    document.getElementById("order-delivery").textContent =
+      subtotal >= 3000 ? "ডেলিভারি ফ্রি 🎉" : "ডেলিভারি চার্জ জেলা অনুযায়ী যোগ হবে";
+  };
+
+  const showStatus = (message) => {
+    statusBox.textContent = message;
+    statusBox.className =
+      "mt-4 rounded-xl bg-gold-100 p-4 font-semibold text-accent-700";
+  };
+
+  orderForm.addEventListener("input", updateTotals);
+  updateTotals();
+
+  // "অর্ডার" buttons on product cards add 1 kg of that product.
+  document.querySelectorAll("a[data-product]").forEach((link) => {
+    link.addEventListener("click", () => {
+      const input = orderForm.querySelector(`[name="qty[${link.dataset.product}]"]`);
+      if (input && !Number(input.value)) {
+        input.value = 1;
+        updateTotals();
+      }
+    });
+  });
+
+  orderForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!qtyInputs.some((input) => Number(input.value) > 0)) {
+      showStatus("অন্তত একটি পণ্যের পরিমাণ দিন।");
+      return;
+    }
+
+    const label = submitBtn.textContent;
+    submitBtn.disabled = true;
+    submitBtn.textContent = "পাঠানো হচ্ছে…";
+    try {
+      const response = await fetch(orderForm.action, {
+        method: "POST",
+        body: new FormData(orderForm),
+        headers: { Accept: "application/json" },
+      });
+      const result = await response.json();
+      if (result.ok) {
+        sessionStorage.setItem("rfm-order", JSON.stringify(result));
+        orderForm.reset();
+        window.location.assign("thank-you.html");
+        return;
+      }
+      showStatus(result.message);
+    } catch (error) {
+      showStatus("দুঃখিত, অর্ডারটি পাঠানো যায়নি। অনুগ্রহ করে Messenger-এ মেসেজ করুন।");
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = label;
+    }
+  });
 }

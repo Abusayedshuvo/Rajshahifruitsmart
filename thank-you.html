@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <title>ধন্যবাদ | Rajshahi Fruits Mart</title>
+  <link rel="icon" type="image/png" href="images/logo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@300;400;500;600;700&family=Noto+Serif+Bengali:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="src/output.css" />
+</head>
+<body class="bg-cream font-sans text-brand-950 antialiased">
+  <main class="flex min-h-screen items-center justify-center px-4 py-12">
+    <div class="w-full max-w-xl rounded-3xl border border-brand-100 bg-white p-8 text-center shadow-xl sm:p-12">
+      <img src="images/logo.png" alt="Rajshahi Fruits Mart লোগো" class="mx-auto h-20 w-20 rounded-full" />
+      <h1 class="mt-6 font-display text-3xl font-extrabold text-brand-700">ধন্যবাদ!</h1>
+      <p class="mt-4 text-lg">আপনার অর্ডারটি আমরা পেয়েছি। আমাদের টিম শীঘ্রই আপনার সাথে যোগাযোগ করবে।</p>
+      <p class="mt-2 text-brand-900/70">Thank you! Our team will contact you soon.</p>
+      <p id="order-ref" class="mt-6 hidden rounded-xl bg-brand-50 p-4 font-semibold"></p>
+      <div class="mt-8 flex flex-wrap justify-center gap-4">
+        <a href="index.html" class="rounded-full bg-brand-600 px-7 py-3.5 font-bold text-white transition hover:bg-brand-700">হোম পেজে ফিরে যান</a>
+        <a href="https://m.me/Rajshahifruitsmart" target="_blank" rel="noopener" class="rounded-full border border-brand-200 px-7 py-3.5 font-bold text-brand-800 transition hover:bg-brand-50">Messenger-এ মেসেজ দিন</a>
+      </div>
+    </div>
+  </main>
+
+  <script src="js/analytics.js"></script>
+  <script>
+    // The order is handed over by the form and removed, so a reload is not counted twice.
+    const saved = sessionStorage.getItem("rfm-order");
+    if (saved) {
+      sessionStorage.removeItem("rfm-order");
+      const order = JSON.parse(saved);
+      const ref = document.getElementById("order-ref");
+      ref.textContent = "অর্ডার নম্বর: " + order.orderId + " · মোট: ৳ " + order.total.toLocaleString("en-US");
+      ref.classList.remove("hidden");
+      trackOrder(order);
+    }
+  </script>
+</body>
+</html>
