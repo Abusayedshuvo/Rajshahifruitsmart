@@ -130,12 +130,16 @@ if (orderForm) {
   const taka = (n) => "৳ " + Math.round(n).toLocaleString("en-US");
 
   // Same rules as order.php, which recalculates the real total.
-  const updateTotals = () => {
-    const subtotal = qtyInputs.reduce(
-      (sum, input) => sum + Math.max(0, Number(input.value) || 0) * Number(input.dataset.price),
+  const sumBy = (key) =>
+    qtyInputs.reduce(
+      (sum, input) => sum + Math.max(0, Number(input.value) || 0) * Number(input.dataset[key]),
       0
     );
-    document.getElementById("order-subtotal").textContent = taka(subtotal);
+  const updateTotals = () => {
+    const regular = Math.round(sumBy("regular"));
+    const subtotal = Math.round(sumBy("price"));
+    document.getElementById("order-subtotal").textContent = taka(regular);
+    document.getElementById("order-discount").textContent = "− " + taka(regular - subtotal);
     document.getElementById("order-total").textContent = taka(subtotal);
     document.getElementById("order-delivery").textContent =
       subtotal >= 3000 ? "ডেলিভারি ফ্রি 🎉" : "ডেলিভারি চার্জ জেলা অনুযায়ী যোগ হবে";

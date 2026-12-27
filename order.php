@@ -1,6 +1,18 @@
 <?php
 /**
- * Order form handler: validates the order and emails it with PHP mail().
+ * Order form handler: validates the order and emails it.
+ *
+ * Uses PHP mail() where the host allows it. Where mail() is disabled, it logs in to a
+ * mailbox over SMTP, using settings kept one folder above the website so that they are
+ * never web-accessible or committed. File ../rfm-mail-config.php:
+ *
+ *   <?php
+ *   return [
+ *       'host'     => 'mail.rajshahifruitsmart.bd',
+ *       'port'     => 465,
+ *       'username' => 'orders@rajshahifruitsmart.bd',
+ *       'password' => 'the mailbox password',
+ *   ];
  */
 
 const ORDER_TO = 'rajshahifruitsmart@gmail.com';
@@ -9,14 +21,16 @@ const ORDER_TO = 'rajshahifruitsmart@gmail.com';
 const ORDER_FROM = '';
 
 const FREE_DELIVERY_FROM = 3000;
+const DISCOUNT_PERCENT = 10; // New Year offer on every product
 const MAX_ORDERS_PER_HOUR = 10; // per visitor IP
 
-// Prices per kg. Keep in step with the price list and order form in index.html.
+// Regular prices before the discount, per kg unless a third value names another unit. Keep in step with the price list and order form in index.html.
 const PRODUCTS = [
     'gol-patali'    => ['গোল পাটালি গুড়', 450],
     'fuel-patali'   => ['ফুয়েল পাটালি গুড়', 450],
     'danadar-gur'   => ['দানাদার গুড়', 450],
     'bij-gur'       => ['বিজ গুড় / চকলেট গুড়', 500],
+    'combo-pack'    => ['ফ্যামিলি কম্বো প্যাক (২.৫ কেজি)', 1200, 'প্যাক'],
     'kumra-bori'    => ['চাল কুমড়ার বড়ি', 750],
     'chalta-achar'  => ['চালতা আচার', 450],
     'tetul-achar'   => ['তেঁতুল আচার', 450],
@@ -95,6 +109,77 @@ function rate_limited(bool $record = false): bool
     return false;
 }
 
+// Sends over an implicit-TLS SMTP connection (port 465). $message is the full headers and body.
+function smtp_send(array $config, string $to, string $message): bool
+{
+    $socket = @stream_socket_client("ssl://{$config['host']}:{$config['port']}", $errno, $error, 15);
+    if (!$socket) {
+        error_log("SMTP connect failed: {$errno} {$error}");
+        return false;
+    }
+    stream_set_timeout($socket, 15);
+
+    // Sends a command (none for the greeting) and checks the reply code.
+    $step = function (string $command, int $expect, string $label) use ($socket): bool {
+        if ($command !== '') {
+            fwrite($socket, $command . "\r\n");
+        }
+        do {
+            $line = (string) fgets($socket, 1024);
+        } while (isset($line[3]) && $line[3] === '-');
+        if ((int) $line === $expect) {
+            return true;
+        }
+        error_log("SMTP {$label} failed: " . trim($line));
+        return false;
+    };
+
+    $sent = $step('', 220, 'greeting')
+        && $step('EHLO localhost', 250, 'EHLO')
+        && $step('AUTH LOGIN', 334, 'AUTH')
+        && $step(base64_encode($config['username']), 334, 'username')
+        && $step(base64_encode($config['password']), 235, 'password')
+        && $step("MAIL FROM:<{$config['username']}>", 250, 'MAIL FROM')
+        && $step("RCPT TO:<{$to}>", 250, 'RCPT TO')
+        && $step('DATA', 354, 'DATA')
+        // A line holding only "." ends the message, so double any leading dot.
+        && $step(preg_replace('/^\./m', '..', rtrim($message)) . "\r\n.", 250, 'message');
+
+    fwrite($socket, "QUIT\r\n");
+    fclose($socket);
+    return $sent;
+}
+
+function send_order(string $subject, string $body, array $headers): bool
+{
+    // A disabled function is undefined on PHP 8, so calling it would be a fatal error.
+    if (function_exists('mail')) {
+        return mail(ORDER_TO, $subject, $body, $headers);
+    }
+
+    $file = dirname(__DIR__) . '/rfm-mail-config.php';
+    $config = is_file($file) ? require $file : null;
+    if (!is_array($config) || empty($config['host']) || empty($config['username']) || empty($config['password'])) {
+        error_log("mail() is disabled and SMTP is not configured in {$file}");
+        return false;
+    }
+
+    // The sender must be the mailbox that logs in.
+    $headers = [
+        'Date' => date('r'),
+        'From' => "Rajshahi Fruits Mart <{$config['username']}>",
+        'To' => ORDER_TO,
+        'Subject' => $subject,
+        'Message-ID' => '<' . bin2hex(random_bytes(16)) . '@' . substr(strrchr($config['username'], '@'), 1) . '>',
+    ] + $headers;
+    $head = '';
+    foreach ($headers as $name => $value) {
+        $head .= "{$name}: {$value}\r\n";
+    }
+
+    return smtp_send($config + ['port' => 465], ORDER_TO, $head . "\r\n" . $body);
+}
+
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     header('Allow: POST');
     respond(405, false, 'অর্ডার ফর্ম থেকে অর্ডার করুন।');
@@ -123,19 +208,27 @@ if ($address === '') {
 
 $quantities = is_array($_POST['qty'] ?? null) ? $_POST['qty'] : [];
 $items = [];
-$subtotal = 0;
-foreach (PRODUCTS as $id => [$label, $price]) {
+$subtotal = 0; // at regular prices
+$payable = 0;  // after the discount
+foreach (PRODUCTS as $id => $product) {
+    [$label, $regular] = $product;
+    $unit = $product[2] ?? 'কেজি';
     $raw = $quantities[$id] ?? '';
     $qty = is_string($raw) ? round((float) english_digits($raw), 2) : 0;
     if ($qty <= 0) {
         continue;
     }
+    if ($unit === 'প্যাক' && floor($qty) != $qty) {
+        respond(422, false, 'কম্বো প্যাকের সংখ্যা পূর্ণ সংখ্যায় দিন (যেমন ১, ২)।');
+    }
     if ($qty > 500) {
         respond(422, false, '৫০০ কেজির বেশি অর্ডারের জন্য Messenger-এ যোগাযোগ করুন।');
     }
+    $price = $regular * (100 - DISCOUNT_PERCENT) / 100;
     $total = $qty * $price;
-    $subtotal += $total;
-    $items[] = ['id' => $id, 'name' => $label, 'qty' => $qty, 'price' => $price, 'total' => $total];
+    $subtotal += $qty * $regular;
+    $payable += $total;
+    $items[] = ['id' => $id, 'name' => $label, 'qty' => $qty, 'unit' => $unit, 'regular' => $regular, 'price' => $price, 'total' => $total];
 }
 if (!$items) {
     respond(422, false, 'অন্তত একটি পণ্যের পরিমাণ দিন।');
@@ -144,8 +237,10 @@ if (rate_limited()) {
     respond(429, false, 'অনেকবার চেষ্টা করা হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।');
 }
 
-$payable = $subtotal;
-$freeDelivery = $subtotal >= FREE_DELIVERY_FROM;
+// Whole taka, so the lines in the email add up.
+$subtotal = round($subtotal);
+$payable = round($payable);
+$freeDelivery = $payable >= FREE_DELIVERY_FROM;
 
 $date = new DateTime('now', new DateTimeZone('Asia/Dhaka'));
 $orderId = 'RFM-' . $date->format('ymd') . '-' . strtoupper(bin2hex(random_bytes(2)));
@@ -157,8 +252,8 @@ $rows = '';
 foreach ($items as $i => $item) {
     $rows .= '<tr>'
         . "<td style=\"{$cell}\">" . ($i + 1) . '. ' . e($item['name']) . '</td>'
-        . "<td style=\"{$cell}text-align:center\">" . $item['qty'] . ' কেজি</td>'
-        . "<td style=\"{$cell}text-align:right\">" . taka($item['price']) . '</td>'
+        . "<td style=\"{$cell}text-align:center\">" . $item['qty'] . ' ' . $item['unit'] . '</td>'
+        . "<td style=\"{$cell}text-align:right\">" . '<del style="color:#888">' . taka($item['regular']) . '</del> ' . taka($item['price']) . '</td>'
         . "<td style=\"{$cell}text-align:right\">" . taka($item['total']) . '</td>'
         . '</tr>';
 }
@@ -178,6 +273,7 @@ foreach ($customer as $label => $value) {
 }
 
 $totals = '<p style="text-align:right;margin:12px 0 0">পণ্যের মোট (Subtotal): ' . taka($subtotal) . '</p>'
+    . '<p style="text-align:right;margin:8px 0 0">ছাড় (Discount ' . DISCOUNT_PERCENT . '%): − ' . taka($subtotal - $payable) . '</p>'
     . '<p style="text-align:right;margin:8px 0 0;font-size:20px;font-weight:bold;color:#207030">মোট (Total): ' . taka($payable) . '</p>'
     . '<p style="text-align:right;margin:4px 0 0">ডেলিভারি (Delivery): ' . ($freeDelivery ? 'ফ্রি (Free)' : 'জেলা অনুযায়ী চার্জ যোগ হবে (to be added)') . '</p>';
 
@@ -193,7 +289,7 @@ $html = '<!DOCTYPE html><html><body style="margin:0;padding:16px;background:#f6f
     . '<h3 style="margin:24px 0 8px">পণ্য (Products)</h3>'
     . "<table style=\"{$table}\"><tr style=\"background:#eff8f0\">"
     . "<th style=\"{$cell}text-align:left\">পণ্য</th><th style=\"{$cell}\">পরিমাণ</th>"
-    . "<th style=\"{$cell}text-align:right\">দর/কেজি</th><th style=\"{$cell}text-align:right\">দাম</th></tr>"
+    . "<th style=\"{$cell}text-align:right\">দর</th><th style=\"{$cell}text-align:right\">দাম</th></tr>"
     . $rows . '</table>'
     . $totals
     . '<p style="margin:24px 0 0;font-size:13px;color:#555">পেমেন্ট: ক্যাশ অন ডেলিভারি (Cash on Delivery)</p>'
@@ -213,8 +309,8 @@ $headers = [
     'From' => "Rajshahi Fruits Mart <{$from}>",
 ];
 
-if (!mail(ORDER_TO, $subject, chunk_split(base64_encode($html)), $headers)) {
-    error_log("Order {$orderId}: mail() failed");
+if (!send_order($subject, chunk_split(base64_encode($html)), $headers)) {
+    error_log("Order {$orderId}: email could not be sent");
     respond(500, false, 'দুঃখিত, অর্ডারটি পাঠানো যায়নি। অনুগ্রহ করে Messenger-এ মেসেজ করুন।');
 }
 
